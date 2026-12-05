@@ -1,0 +1,3 @@
+Employees can claim reimbursement for approved business travel expenses.
+Meal expenses during official business trips are reimbursable up to Rs. 1000 per day.
+All claims must be submitted with valid receipts.
