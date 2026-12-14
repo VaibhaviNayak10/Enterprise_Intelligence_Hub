@@ -2,10 +2,24 @@ from src.ingestion.document_loader import load_documents
 
 chunks = load_documents()
 
-print("\nFirst three chunks:\n")
+print("\nFirst chunk details:")
 
-for chunk in chunks[:3]:
+print("Source:", chunks[0]["source"])
 
-    print("Source:", chunk["source"])
-    print("Content:", chunk["text"])
-    print("-" * 50)
+print("Metadata:", chunks[0]["metadata"])
+
+print("Content:", chunks[0]["text"])
+
+
+# Display PDF chunks
+print("\nPDF chunk examples:")
+
+for chunk in chunks:
+
+    if chunk["source"].endswith(".pdf"):
+
+        print("Source:", chunk["source"])
+        print("Page:", chunk["metadata"]["page_number"])
+        print("Chunk ID:", chunk["metadata"]["chunk_id"])
+
+        break
