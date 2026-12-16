@@ -1,4 +1,6 @@
+
 from src.retrieval.semantic_search import search_documents
+
 
 def reciprocal_rank_fusion(
     result_lists,
@@ -27,7 +29,6 @@ def reciprocal_rank_fusion(
 
             chunk_id = result["id"]
 
-            # Prevent duplicate contributions from one retriever
             if chunk_id in seen_in_list:
                 continue
 
@@ -58,21 +59,19 @@ def reciprocal_rank_fusion(
     return fused_results
 
 
-
 def hybrid_search(
     query,
     chunks,
-    document_embeddings,
     bm25_retriever,
     top_k=5,
     candidate_k=20
 ):
     """
-    Perform hybrid retrieval using BM25 and semantic search.
+    Perform hybrid retrieval using BM25 and ChromaDB.
     Combine both rankings using Reciprocal Rank Fusion.
     """
 
-    if not query or not query.strip():
+    if not isinstance(query, str) or not query.strip():
         raise ValueError("Query cannot be empty")
 
     if not chunks:
@@ -81,21 +80,19 @@ def hybrid_search(
     if top_k <= 0 or candidate_k <= 0:
         raise ValueError("Retrieval limits must be positive")
 
-    # 1. Retrieve keyword-based results
+    # 1. Keyword retrieval using BM25
     bm25_results = bm25_retriever.search(
         query,
         top_k=candidate_k
     )
 
-    # 2. Retrieve semantic results
+    # 2. Semantic retrieval using ChromaDB
     semantic_results = search_documents(
         query=query,
-        chunks=chunks,
-        document_embeddings=document_embeddings,
         top_k=candidate_k
     )
 
-    # 3. Combine both rankings using RRF
+    # 3. Combine rankings using RRF
     hybrid_results = reciprocal_rank_fusion(
         result_lists=[
             bm25_results,
