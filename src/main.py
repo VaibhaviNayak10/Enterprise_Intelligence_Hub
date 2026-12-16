@@ -1,10 +1,9 @@
 
-from ingestion.document_loader import load_documents
+from src.ingestion.document_loader import load_documents
 
-from retrieval.keyword_search import (
-    generate_embeddings,
-    search_documents
-)
+from src.retrieval.keyword_search import BM25Retriever
+
+from src.retrieval.hybrid_search import hybrid_search
 
 from llm import generate_response
 
@@ -13,14 +12,22 @@ from llm import generate_response
 # 1. Load documents
 # ---------------------------------
 
+print("Loading documents...")
+
 chunks = load_documents()
 
+print(f"Loaded {len(chunks)} chunks.")
+
 
 # ---------------------------------
-# 2. Generate document embeddings
+# 2. Initialize BM25
 # ---------------------------------
 
-document_embeddings = generate_embeddings(chunks)
+print("Initializing BM25 index...")
+
+bm25_retriever = BM25Retriever(chunks)
+
+print("BM25 index ready.")
 
 
 # ---------------------------------
@@ -29,12 +36,13 @@ document_embeddings = generate_embeddings(chunks)
 
 def answer_question(question):
 
-    # Retrieve relevant chunks
-    results = search_documents(
-        question,
-        chunks,
-        document_embeddings,
-        top_k=3
+    # Retrieve relevant chunks using hybrid search
+    results = hybrid_search(
+        query=question,
+        chunks=chunks,
+        bm25_retriever=bm25_retriever,
+        top_k=5,
+        candidate_k=20
     )
 
     if not results:
@@ -47,7 +55,7 @@ def answer_question(question):
 
         context += (
             f"\nSource: {result['source']}\n"
-            f"Content: {result['content']}\n"
+            f"Content: {result['text']}\n"
         )
 
     # Construct prompt
@@ -69,7 +77,7 @@ Question:
 Answer:
 """
 
-    # Generate response using Llama
+    # Generate response using Ollama
     answer = generate_response(prompt)
 
     return answer
