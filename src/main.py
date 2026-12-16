@@ -1,7 +1,7 @@
 
 from ingestion.document_loader import load_documents
 
-from retrieval.semantic_search import (
+from retrieval.keyword_search import (
     generate_embeddings,
     search_documents
 )

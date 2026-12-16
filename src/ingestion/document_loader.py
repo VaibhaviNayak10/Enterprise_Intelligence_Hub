@@ -3,7 +3,15 @@ from pypdf import PdfReader
 from docx import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 import re
+import hashlib
+import logging
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s: %(message)s"
+)
+
+logger = logging.getLogger(__name__)
 
 # Find project root
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -85,6 +93,29 @@ def clean_text(text):
 
     return text.strip()
 
+
+def generate_document_identity(file_path):
+    """
+    Generate a stable document ID and content version.
+    """
+
+    document_id = re.sub(
+        r"[^a-zA-Z0-9]+",
+        "_",
+        file_path.name.lower()
+    ).strip("_")
+
+    sha256 = hashlib.sha256()
+
+    with file_path.open("rb") as file:
+        for block in iter(lambda: file.read(8192), b""):
+            sha256.update(block)
+
+    document_version = sha256.hexdigest()
+
+    return document_id, document_version
+
+
 def get_document_metadata(file_name):
 
     metadata = DOCUMENT_METADATA.get(
@@ -98,7 +129,16 @@ def get_document_metadata(file_name):
 
     return metadata.copy()
 
-def create_chunks(text, file_path, metadata, page_number=None):
+
+
+def create_chunks(
+    text,
+    file_path,
+    metadata,
+    document_id,
+    document_version,
+    page_number=None
+):
 
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=700,
@@ -110,23 +150,41 @@ def create_chunks(text, file_path, metadata, page_number=None):
 
     chunks = []
 
-    for chunk_id, chunk in enumerate(document_chunks):
+    for chunk_index, chunk in enumerate(document_chunks):
+
+        location = (
+            f"page_{page_number}"
+            if page_number is not None
+            else "document"
+        )
+
+        chunk_id = (
+            f"{document_id}_{document_version[:12]}_"
+            f"{location}_chunk_{chunk_index}"
+        )
+
+        chunk_metadata = {
+            **metadata,
+            "document_id": document_id,
+            "document_version": document_version,
+            "source": file_path.name,
+            "chunk_index": chunk_index
+        }
+
+        # ChromaDB metadata should not contain None values.
+        if page_number is not None:
+            chunk_metadata["page_number"] = page_number
 
         chunks.append({
-
+            "id": chunk_id,
             "text": chunk,
-
             "source": file_path.name,
-
-            "metadata": {
-                **metadata,
-                "page_number": page_number,
-                "chunk_id": chunk_id
-            }
-
+            "metadata": chunk_metadata
         })
 
     return chunks
+
+
 
 
 def load_documents():
@@ -134,78 +192,116 @@ def load_documents():
     chunks = []
 
     if not DOCUMENT_FOLDER.exists():
-
         raise FileNotFoundError(
             f"Document folder not found: {DOCUMENT_FOLDER}"
         )
 
-    print("Loading documents...")
+    logger.info("Starting document ingestion...")
 
     for file_path in sorted(DOCUMENT_FOLDER.iterdir()):
 
         if not file_path.is_file():
             continue
 
-        metadata = get_document_metadata(file_path.name)
+        extension = file_path.suffix.lower()
 
-        # PDF extraction: preserve individual pages
-        if file_path.suffix.lower() == ".pdf":
-
-            pages = extract_pdf(file_path)
-
-            for page in pages:
-
-                page_text = clean_text(page["text"])
-
-                if not page_text:
-                    continue
-
-                page_chunks = create_chunks(
-                    page_text,
-                    file_path,
-                    metadata,
-                    page["page_number"]
-                )
-
-                chunks.extend(page_chunks)
-
-        # TXT extraction
-        elif file_path.suffix.lower() == ".txt":
-
-            text = clean_text(extract_text(file_path))
-
-            if text:
-
-                chunks.extend(
-                    create_chunks(
-                        text,
-                        file_path,
-                        metadata
-                    )
-                )
-
-        # DOCX extraction
-        elif file_path.suffix.lower() == ".docx":
-
-            text = clean_text(extract_docx(file_path))
-
-            if text:
-
-                chunks.extend(
-                    create_chunks(
-                        text,
-                        file_path,
-                        metadata
-                    )
-                )
-
-        else:
-
-            print(f"Skipping unsupported file: {file_path.name}")
+        if extension not in [".pdf", ".txt", ".docx"]:
+            logger.warning(
+                "Skipping unsupported file: %s",
+                file_path.name
+            )
             continue
 
-        print(f"Processed: {file_path.name}")
+        try:
+            metadata = get_document_metadata(file_path.name)
 
-    print(f"Total chunks loaded: {len(chunks)}")
+            document_id, document_version = (
+                generate_document_identity(file_path)
+            )
+
+            file_chunks = []
+
+            # PDF extraction with page preservation
+            if extension == ".pdf":
+
+                pages = extract_pdf(file_path)
+
+                for page in pages:
+
+                    page_text = clean_text(page["text"])
+
+                    if not page_text:
+                        continue
+
+                    file_chunks.extend(
+                        create_chunks(
+                            page_text,
+                            file_path,
+                            metadata,
+                            document_id,
+                            document_version,
+                            page["page_number"]
+                        )
+                    )
+
+            # TXT extraction
+            elif extension == ".txt":
+
+                text = clean_text(extract_text(file_path))
+
+                if text:
+                    file_chunks.extend(
+                        create_chunks(
+                            text,
+                            file_path,
+                            metadata,
+                            document_id,
+                            document_version
+                        )
+                    )
+
+            # DOCX extraction
+            elif extension == ".docx":
+
+                text = clean_text(extract_docx(file_path))
+
+                if text:
+                    file_chunks.extend(
+                        create_chunks(
+                            text,
+                            file_path,
+                            metadata,
+                            document_id,
+                            document_version
+                        )
+                    )
+
+            if not file_chunks:
+                logger.warning(
+                    "No extractable content found: %s",
+                    file_path.name
+                )
+                continue
+
+            chunks.extend(file_chunks)
+
+            logger.info(
+                "Processed %s | Chunks: %d",
+                file_path.name,
+                len(file_chunks)
+            )
+
+        except Exception:
+            logger.exception(
+                "Failed to process document: %s",
+                file_path.name
+            )
+            continue
+
+    logger.info(
+        "Document ingestion completed. Total chunks: %d",
+        len(chunks)
+    )
 
     return chunks
+
