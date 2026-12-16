@@ -23,7 +23,7 @@ def load_embedding_model():
 
     model = SentenceTransformer(MODEL_NAME)
 
-    if model.get_sentence_embedding_dimension() != EMBEDDING_DIMENSION:
+    if model.get_embedding_dimension() != EMBEDDING_DIMENSION:
         raise ValueError("Unexpected embedding dimension")
 
     logger.info("Embedding model loaded successfully")
