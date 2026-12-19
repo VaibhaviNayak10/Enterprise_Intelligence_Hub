@@ -1,14 +1,16 @@
+
 import re
 from rank_bm25 import BM25Okapi
 
+
 class BM25Retriever:
 
-    def __init__(self,chunks):
+    def __init__(self, chunks):
 
         if not chunks:
             raise ValueError("Document chunks cannot be empty")
 
-        self.chunks=chunks
+        self.chunks = chunks
         self.chunk_ids = [chunk["id"] for chunk in chunks]
 
         if len(self.chunk_ids) != len(set(self.chunk_ids)):
@@ -21,24 +23,50 @@ class BM25Retriever:
         if any(not tokens for tokens in self.tokenized_documents):
             raise ValueError("Empty document encountered")
 
-        # Build BM25 index
         self.bm25 = BM25Okapi(self.tokenized_documents)
 
     @staticmethod
     def _tokenize(text):
 
-        return re.findall(
-            r"\b\w+\b",
-            text.lower()
-        )
+        return re.findall(r"\b\w+\b", text.lower())
 
-    def search(self,query,top_k=5):
+    @staticmethod
+    def _matches_metadata(chunk, where):
+        """
+        Match a chunk against simple metadata equality filters.
 
-        if not isinstance(query,str) or not query.strip():
+        Example:
+            {"department": "HR"}
+        """
+
+        if where is None:
+            return True
+
+        metadata = chunk.get("metadata", {}).copy()
+
+        # Source is also available at the top level.
+        metadata.setdefault("source", chunk.get("source"))
+
+        for key, expected_value in where.items():
+
+            if key not in metadata:
+                return False
+
+            if metadata[key] != expected_value:
+                return False
+
+        return True
+
+    def search(self, query, top_k=5, where=None):
+
+        if not isinstance(query, str) or not query.strip():
             raise ValueError("Query cannot be empty")
 
-        if top_k <= 0:
+        if not isinstance(top_k, int) or top_k <= 0:
             raise ValueError("top_k must be positive")
+
+        if where is not None and not isinstance(where, dict):
+            raise ValueError("Metadata filter must be a dictionary")
 
         tokenized_query = self._tokenize(query)
 
@@ -55,16 +83,23 @@ class BM25Retriever:
 
         results = []
 
-        for index in ranked_indices[:top_k]:
+        for index in ranked_indices:
 
             if scores[index] <= 0:
                 continue
 
-            result = self.chunks[index].copy()
+            chunk = self.chunks[index]
 
+            # Apply metadata filtering before selecting top K.
+            if not self._matches_metadata(chunk, where):
+                continue
+
+            result = chunk.copy()
             result["score"] = float(scores[index])
 
             results.append(result)
 
-        return results
+            if len(results) == top_k:
+                break
 
+        return results

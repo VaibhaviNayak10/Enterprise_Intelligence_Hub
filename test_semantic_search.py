@@ -28,7 +28,7 @@ for rank, result in enumerate(results, start=1):
     print(f"\nRank: {rank}")
     print("ID:", result["id"])
     print("Source:", result["source"])
-    print("Similarity:", result["score"])
-    print("Content:", result["content"][:200])
+    print("Similarity:", result["similarity"])
+    print("Content:", result["text"])
     print("-" * 60)
 

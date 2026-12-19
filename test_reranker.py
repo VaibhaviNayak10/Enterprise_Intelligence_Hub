@@ -1,39 +1,46 @@
 
 from src.ingestion.document_loader import load_documents
-from src.embeddings.embedding_generator import embed_chunks
 from src.retrieval.keyword_search import BM25Retriever
 from src.retrieval.hybrid_search import hybrid_search
-from src.retrieval.reranker import rerank_documents
 
-
+print("Loading documents...")
 chunks = load_documents()
-
-document_embeddings = embed_chunks(chunks)
 
 bm25_retriever = BM25Retriever(chunks)
 
-query = "How many leaves can an employee take?"
+query = "What leave benefits are available to employees?"
 
-hybrid_results = hybrid_search(
+# Test 1: No metadata filter
+print("\n========== WITHOUT FILTER ==========")
+
+results = hybrid_search(
     query=query,
     chunks=chunks,
-    document_embeddings=document_embeddings,
     bm25_retriever=bm25_retriever,
-    top_k=20,
-    candidate_k=20
+    top_k=5,
+    candidate_k=20,
+    rerank=False
 )
 
-final_results = rerank_documents(
+for result in results:
+    print(result["source"], result["metadata"].get("department"))
+
+# Test 2: HR metadata filter
+print("\n========== HR FILTER ==========")
+
+results = hybrid_search(
     query=query,
-    documents=hybrid_results,
-    top_k=5
+    chunks=chunks,
+    bm25_retriever=bm25_retriever,
+    top_k=5,
+    candidate_k=20,
+    rerank=False,
+    where={"department": "HR"}
 )
 
-for rank, result in enumerate(final_results, start=1):
+for result in results:
+    print(result["source"], result["metadata"].get("department"))
 
-    print(f"\nRank: {rank}")
-    print("Source:", result["source"])
-    print("RRF Score:", result["rrf_score"])
-    print("Rerank Score:", result["rerank_score"])
-    print("Content:", result["text"][:200])
-    print("-" * 60)
+    assert result["metadata"].get("department") == "HR"
+
+print("\nMetadata filtering test completed.")
