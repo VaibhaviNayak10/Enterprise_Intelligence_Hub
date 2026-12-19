@@ -22,7 +22,7 @@ def rerank_documents(query, documents, top_k=5):
     if not isinstance(query, str) or not query.strip():
         raise ValueError("Query cannot be empty")
 
-    if top_k <= 0:
+    if not isinstance(top_k, int) or top_k <= 0:
         raise ValueError("top_k must be positive")
 
     if not documents:
@@ -50,3 +50,29 @@ def rerank_documents(query, documents, top_k=5):
     )
 
     return reranked_documents[:top_k]
+
+
+def filter_relevant_documents(
+    documents,
+    min_score=None
+):
+    """
+    Remove documents below the configured Cross-Encoder score.
+
+    When min_score is None, no documents are removed.
+    """
+
+    if min_score is None:
+        return documents
+
+    if not isinstance(min_score, (int, float)):
+        raise ValueError("min_score must be numeric or None")
+
+    if not documents:
+        return []
+
+    return [
+        document
+        for document in documents
+        if document.get("rerank_score", float("-inf")) >= min_score
+    ]
