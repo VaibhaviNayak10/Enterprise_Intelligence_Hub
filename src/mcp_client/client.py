@@ -85,12 +85,65 @@ def extract_tool_text(result):
 
 def format_leave_balance(tool_result):
 
+    return tool_result
+
+
+def confirm_sensitive_action(tool_name, arguments):
+
     """
-    Return the MCP leave balance result directly.
-    Do not ask the LLM to regenerate numerical HR data.
+    Ask the user to confirm leave submission,
+    approval, or rejection before executing the MCP tool.
     """
 
-    return tool_result
+    if tool_name == "request_leave":
+
+        print("\nLeave Request Details")
+        print("---------------------")
+
+        print("Employee ID:", arguments.get("employee_id"))
+        print("Leave Type:", arguments.get("leave_type"))
+        print("Days Requested:", arguments.get("days"))
+
+        confirmation_message = (
+            "\nDo you confirm submitting this leave request? (yes/no): "
+        )
+
+    elif tool_name == "process_leave_request_tool":
+
+        decision = arguments.get("decision", "").strip().lower()
+
+        if decision in ["approved", "approval"]:
+            arguments["decision"] = "approve"
+
+        elif decision in ["rejected", "rejection"]:
+            arguments["decision"] = "reject"
+
+        print("\nLeave Approval/Rejection Details")
+        print("--------------------------------")
+
+        print("Request ID:", arguments.get("request_id"))
+        print("Decision:", arguments.get("decision"))
+
+        confirmation_message = (
+            "\nDo you confirm this approval/rejection action? (yes/no): "
+        )
+
+    else:
+
+        return True
+
+    confirmation = input(
+        confirmation_message
+    ).strip().lower()
+
+    if confirmation not in ["yes", "y"]:
+
+        print("\nAction cancelled by user.")
+        return False
+
+    arguments["confirmed"] = True
+
+    return True
 
 
 async def main():
@@ -238,37 +291,19 @@ Rules:
                 print("\nOllama selected tool:", tool_name)
                 print("Arguments:", arguments)
 
-                # Human confirmation for leave requests
-                if tool_name == "request_leave":
+                # Human confirmation for sensitive actions
+                if tool_name in [
+                    "request_leave",
+                    "process_leave_request_tool"
+                ]:
 
-                    print("\nLeave Request Details")
-                    print("---------------------")
-
-                    print(
-                        "Employee ID:",
-                        arguments.get("employee_id")
+                    confirmed = confirm_sensitive_action(
+                        tool_name,
+                        arguments
                     )
 
-                    print(
-                        "Leave Type:",
-                        arguments.get("leave_type")
-                    )
-
-                    print(
-                        "Days Requested:",
-                        arguments.get("days")
-                    )
-
-                    confirmation = input(
-                        "\nDo you confirm submitting this leave request? (yes/no): "
-                    ).strip().lower()
-
-                    if confirmation not in ["yes", "y"]:
-
-                        print("\nLeave request cancelled by user.")
+                    if not confirmed:
                         continue
-
-                    arguments["confirmed"] = True
 
                 # Execute MCP tool
                 result = await session.call_tool(
@@ -308,20 +343,23 @@ Rules:
 
                 return
 
-            # Deterministic response for leave request
-            request_result = next(
+            # Deterministic responses for leave write operations
+            write_result = next(
                 (
                     item["result"]
                     for item in tool_results
-                    if item["name"] == "request_leave"
+                    if item["name"] in [
+                        "request_leave",
+                        "process_leave_request_tool"
+                    ]
                 ),
                 None
             )
 
-            if request_result is not None:
+            if write_result is not None:
 
                 print("\nEnterprise Assistant:")
-                print(request_result)
+                print(write_result)
 
                 return
 

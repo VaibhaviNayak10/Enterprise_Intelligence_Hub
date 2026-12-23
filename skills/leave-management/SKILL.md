@@ -1,6 +1,6 @@
 ---
 name: leave-management
-description: Handles employee leave queries, including annual leave, sick leave, leave eligibility, leave balance, leave applications, and unused leave carry-forward rules.
+description: Handles employee leave balance, leave submission, leave request status, approval, rejection, and leave management operations.
 ---
 
 # Leave Management Skill

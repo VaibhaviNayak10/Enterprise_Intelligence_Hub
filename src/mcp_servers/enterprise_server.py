@@ -9,7 +9,8 @@ from src.retrieval.keyword_search import BM25Retriever
 from src.retrieval.hybrid_search import hybrid_search
 from src.mcp_servers.employee_data import load_employee_data
 from src.mcp_servers.reimbursement_data import load_reimbursement_data
-from src.mcp_servers.leave_request_manager import ( submit_leave_request , get_leave_requests)
+from src.mcp_servers.leave_request_manager import ( submit_leave_request , get_leave_requests,process_leave_request)
+
 # --------------------------------------------------
 # Logging
 # --------------------------------------------------
@@ -328,6 +329,28 @@ def get_leave_requests_tool(
         )
 
     return "\n\n".join(output)
+
+@mcp.tool(annotations=ToolAnnotations(
+    read_only_hint=False,
+    open_world_hint=False
+))
+def process_leave_request_tool(
+    request_id: str,
+    decision: str,
+    confirmed: bool
+) -> str:
+    """
+    Approve or reject a pending leave request.
+    Requires explicit confirmation.
+    """
+
+    if not confirmed:
+        return "Action cancelled. Admin confirmation is required."
+
+    return process_leave_request(
+        request_id=request_id,
+        decision=decision
+    )
 
 # --------------------------------------------------
 # Run MCP Server

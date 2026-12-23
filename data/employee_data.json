@@ -2,7 +2,7 @@
     "EMP001": {
         "name": "Rahul",
         "department": "Engineering",
-        "annual_leave": 12,
+        "annual_leave": 10,
         "casual_leave": 5
     },
     "EMP002": {

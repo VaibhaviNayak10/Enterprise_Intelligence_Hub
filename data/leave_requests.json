@@ -6,7 +6,7 @@
         "leave_type": "annual",
         "days": 2,
         "submitted_at": "2026-12-22T11:33:27.360752+00:00",
-        "status": "Pending"
+        "status": "Approved"
     },
     {
         "request_id": "23911d79-fc47-422e-af75-820d998992ad",
@@ -15,7 +15,7 @@
         "leave_type": "annual",
         "days": 2,
         "submitted_at": "2026-12-22T11:39:32.373759+00:00",
-        "status": "Pending"
+        "status": "Rejected"
     },
     {
         "request_id": "2dcf3bf4-fa3e-46ec-b33c-7e8516c4c801",
