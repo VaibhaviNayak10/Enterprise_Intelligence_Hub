@@ -1,0 +1,7 @@
+{
+    "meal": {
+        "daily_limit": 1000,
+        "receipt_required": true,
+        "description": "Meal expenses during approved business trips"
+    }
+}

@@ -1,0 +1,20 @@
+{
+    "EMP001": {
+        "name": "Rahul",
+        "department": "Engineering",
+        "annual_leave": 12,
+        "casual_leave": 5
+    },
+    "EMP002": {
+        "name": "Priya",
+        "department": "Human Resources",
+        "annual_leave": 8,
+        "casual_leave": 3
+    },
+    "EMP003": {
+        "name": "Arun",
+        "department": "Finance",
+        "annual_leave": 15,
+        "casual_leave": 4
+    }
+}
