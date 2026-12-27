@@ -24,6 +24,15 @@
         "leave_type": "annual",
         "days": 2,
         "submitted_at": "2026-12-22T11:44:02.769527+00:00",
-        "status": "Pending"
+        "status": "Rejected"
+    },
+    {
+        "request_id": "ae3090c6-ab14-4352-8406-c8e228cf1435",
+        "employee_id": "EMP001",
+        "employee_name": "Rahul",
+        "leave_type": "annual",
+        "days": 2,
+        "submitted_at": "2026-12-27T09:41:08.692197+00:00",
+        "status": "Approved"
     }
 ]

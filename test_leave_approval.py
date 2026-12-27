@@ -1,6 +1,8 @@
+
 import json
-import shutil
 import tempfile
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from src.mcp_servers import leave_request_manager as manager
@@ -18,43 +20,84 @@ def test_leave_approval():
         test_employee_path = temp_dir / "employee_data.json"
         test_requests_path = temp_dir / "leave_requests.json"
 
-        # Copy original data into temporary files
-        shutil.copy(original_employee_path, test_employee_path)
-        shutil.copy(original_requests_path, test_requests_path)
-
-        # Redirect manager to temporary files
         manager.EMPLOYEE_DATA_PATH = test_employee_path
         manager.LEAVE_REQUESTS_PATH = test_requests_path
 
         try:
-            employees = manager.load_json_file(test_employee_path)
+            employees = {
+                "EMP001": {
+                    "name": "Rahul",
+                    "department": "Engineering",
+                    "annual_leave": 10,
+                    "casual_leave": 5
+                }
+            }
 
-            initial_balance = employees["EMP001"]["annual_leave"]
+            approval_id = str(uuid.uuid4())
+            rejection_id = str(uuid.uuid4())
 
-            print("Initial annual leave balance:", initial_balance)
+            submitted_at = datetime.now(timezone.utc).isoformat()
+
+            leave_requests = [
+                {
+                    "request_id": approval_id,
+                    "employee_id": "EMP001",
+                    "employee_name": "Rahul",
+                    "leave_type": "annual",
+                    "days": 2,
+                    "start_date": "2027-01-15",
+                    "reason": "Test approval",
+                    "status": "Pending",
+                    "submitted_at": submitted_at
+                },
+                {
+                    "request_id": rejection_id,
+                    "employee_id": "EMP001",
+                    "employee_name": "Rahul",
+                    "leave_type": "annual",
+                    "days": 2,
+                    "start_date": "2027-01-20",
+                    "reason": "Test rejection",
+                    "status": "Pending",
+                    "submitted_at": submitted_at
+                }
+            ]
+
+            with open(test_employee_path, "w", encoding="utf-8") as file:
+                json.dump(employees, file, indent=4)
+
+            with open(test_requests_path, "w", encoding="utf-8") as file:
+                json.dump(leave_requests, file, indent=4)
+
+            initial_balance = 10
 
             # Test approval
-            request_id = "380104e4-fea7-4a6d-ac6b-7f316ba8278f"
-
-            result = manager.process_leave_request(
-                request_id=request_id,
+            approval_result = manager.process_leave_request(
+                request_id=approval_id,
                 decision="approve"
             )
 
             print("\nApproval result:")
-            print(result)
+            print(approval_result)
 
             updated_employees = manager.load_json_file(test_employee_path)
-
             updated_balance = updated_employees["EMP001"]["annual_leave"]
 
-            print("\nUpdated annual leave balance:", updated_balance)
-
+            assert "approved successfully" in approval_result.lower()
             assert updated_balance == initial_balance - 2
+
+            updated_requests = manager.load_json_file(test_requests_path)
+
+            approved_request = next(
+                request for request in updated_requests
+                if request["request_id"] == approval_id
+            )
+
+            assert approved_request["status"].lower() == "approved"
 
             # Test duplicate approval
             duplicate_result = manager.process_leave_request(
-                request_id=request_id,
+                request_id=approval_id,
                 decision="approve"
             )
 
@@ -63,11 +106,12 @@ def test_leave_approval():
 
             assert "already been processed" in duplicate_result.lower()
 
+            assert (
+                manager.load_json_file(test_employee_path)["EMP001"]["annual_leave"]
+                == 8
+            )
+
             # Test rejection
-            rejection_id = "23911d79-fc47-422e-af75-820d998992ad"
-
-            balance_before_rejection = updated_balance
-
             rejection_result = manager.process_leave_request(
                 request_id=rejection_id,
                 decision="reject"
@@ -77,10 +121,19 @@ def test_leave_approval():
             print(rejection_result)
 
             final_employees = manager.load_json_file(test_employee_path)
-
             final_balance = final_employees["EMP001"]["annual_leave"]
 
-            assert final_balance == balance_before_rejection
+            assert "rejected successfully" in rejection_result.lower()
+            assert final_balance == 8
+
+            final_requests = manager.load_json_file(test_requests_path)
+
+            rejected_request = next(
+                request for request in final_requests
+                if request["request_id"] == rejection_id
+            )
+
+            assert rejected_request["status"].lower() == "rejected"
 
             print("\nAll leave approval tests passed!")
 

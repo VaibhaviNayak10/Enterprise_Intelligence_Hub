@@ -1,6 +1,7 @@
 
 import asyncio
 import logging
+import getpass
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -13,11 +14,19 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+# --------------------------------------------------
+# MCP Server Configuration
+# --------------------------------------------------
+
 server_params = StdioServerParameters(
     command="python",
     args=["-m", "src.mcp_servers.enterprise_server"]
 )
 
+
+# --------------------------------------------------
+# Enterprise Query Routing
+# --------------------------------------------------
 
 def is_enterprise_query(question):
 
@@ -50,11 +59,19 @@ def is_enterprise_query(question):
     )
 
 
+# --------------------------------------------------
+# MCP Tool Conversion
+# --------------------------------------------------
+
 def convert_mcp_tools(mcp_tools):
 
     ollama_tools = []
 
     for tool in mcp_tools:
+
+        # Authentication must never be exposed to Ollama
+        if tool.name == "authenticate_admin_tool":
+            continue
 
         ollama_tools.append({
             "type": "function",
@@ -67,6 +84,10 @@ def convert_mcp_tools(mcp_tools):
 
     return ollama_tools
 
+
+# --------------------------------------------------
+# MCP Result Handling
+# --------------------------------------------------
 
 def extract_tool_text(result):
 
@@ -88,11 +109,14 @@ def format_leave_balance(tool_result):
     return tool_result
 
 
+# --------------------------------------------------
+# Human Confirmation
+# --------------------------------------------------
+
 def confirm_sensitive_action(tool_name, arguments):
 
     """
-    Ask the user to confirm leave submission,
-    approval, or rejection before executing the MCP tool.
+    Ask for explicit confirmation before leave operations.
     """
 
     if tool_name == "request_leave":
@@ -129,7 +153,6 @@ def confirm_sensitive_action(tool_name, arguments):
         )
 
     else:
-
         return True
 
     confirmation = input(
@@ -137,7 +160,6 @@ def confirm_sensitive_action(tool_name, arguments):
     ).strip().lower()
 
     if confirmation not in ["yes", "y"]:
-
         print("\nAction cancelled by user.")
         return False
 
@@ -145,6 +167,56 @@ def confirm_sensitive_action(tool_name, arguments):
 
     return True
 
+
+# --------------------------------------------------
+# Administrator Authentication
+# --------------------------------------------------
+
+async def authenticate_administrator(session):
+    """
+    Collect administrator credentials and authenticate
+    directly through the MCP server.
+
+    Credentials are never sent to the LLM.
+    """
+
+    print("\nAdministrator Authentication Required")
+    print("--------------------------------------")
+
+    username = input("Admin Username: ").strip()
+    password = getpass.getpass("Admin Password: ")
+
+    try:
+        auth_result = await session.call_tool(
+            name="authenticate_admin_tool",
+            arguments={
+                "username": username,
+                "password": password
+            }
+        )
+
+        auth_message = extract_tool_text(auth_result).strip()
+
+    finally:
+        # Remove local password reference
+        password = ""
+
+    if (
+        auth_result.is_error
+        or auth_message != "ADMIN_AUTHENTICATED"
+    ):
+        print("\nAdministrator authentication failed.")
+        print(auth_message)
+        return False
+
+    print("\nAdministrator authenticated successfully.")
+
+    return True
+
+
+# --------------------------------------------------
+# Main Application
+# --------------------------------------------------
 
 async def main():
 
@@ -156,7 +228,10 @@ async def main():
 
             print("\nConnected to Enterprise MCP Server.")
 
-            # Discover MCP tools
+            # ------------------------------------------
+            # Discover MCP Tools
+            # ------------------------------------------
+
             tools_response = await session.list_tools()
 
             mcp_tools = tools_response.tools
@@ -168,7 +243,10 @@ async def main():
 
             ollama_tools = convert_mcp_tools(mcp_tools)
 
-            # Get user question
+            # ------------------------------------------
+            # Get User Question
+            # ------------------------------------------
+
             question = input(
                 "\nAsk your enterprise assistant: "
             ).strip()
@@ -177,7 +255,10 @@ async def main():
                 print("Please enter a valid question.")
                 return
 
-            # Agent Skill selection
+            # ------------------------------------------
+            # Agent Skill Selection
+            # ------------------------------------------
+
             print("\nSelecting Agent Skill...")
 
             skill_result = manage_skill(question)
@@ -187,11 +268,13 @@ async def main():
 
             if selected_skill:
                 print("Selected Skill:", selected_skill)
-
             else:
                 print("No matching Agent Skill found.")
 
-            # Build system prompt
+            # ------------------------------------------
+            # System Prompt
+            # ------------------------------------------
+
             system_prompt = f"""
 You are an Enterprise Intelligence Assistant.
 
@@ -222,7 +305,10 @@ Rules:
                 }
             ]
 
-            # General question routing
+            # ------------------------------------------
+            # General Question Routing
+            # ------------------------------------------
+
             if not is_enterprise_query(question):
 
                 print("\nGeneral question detected.")
@@ -230,6 +316,7 @@ Rules:
                 response = generate_chat_response(messages)
 
                 print("\nEnterprise Assistant:")
+
                 print(
                     response.get(
                         "content",
@@ -242,7 +329,10 @@ Rules:
             print("\nEnterprise question detected.")
             print("Ollama is analyzing available MCP tools...")
 
-            # Ask Ollama to select MCP tool
+            # ------------------------------------------
+            # Ollama Tool Selection
+            # ------------------------------------------
+
             response = generate_chat_response(
                 messages,
                 tools=ollama_tools
@@ -255,6 +345,7 @@ Rules:
                 print("\nNo MCP tool selected.")
 
                 print("\nEnterprise Assistant:")
+
                 print(
                     response.get(
                         "content",
@@ -264,11 +355,16 @@ Rules:
 
                 return
 
-            # Execute MCP tool calls
+            # ------------------------------------------
+            # Execute MCP Tool Calls
+            # ------------------------------------------
+
             tool_results = []
 
             available_tool_names = {
-                tool.name for tool in mcp_tools
+                tool.name
+                for tool in mcp_tools
+                if tool.name != "authenticate_admin_tool"
             }
 
             for tool_call in tool_calls:
@@ -291,7 +387,10 @@ Rules:
                 print("\nOllama selected tool:", tool_name)
                 print("Arguments:", arguments)
 
-                # Human confirmation for sensitive actions
+                # --------------------------------------
+                # Human Confirmation
+                # --------------------------------------
+
                 if tool_name in [
                     "request_leave",
                     "process_leave_request_tool"
@@ -305,7 +404,23 @@ Rules:
                     if not confirmed:
                         continue
 
-                # Execute MCP tool
+                # --------------------------------------
+                # Administrator Authentication
+                # --------------------------------------
+
+                if tool_name == "process_leave_request_tool":
+
+                    authenticated = await authenticate_administrator(
+                        session
+                    )
+
+                    if not authenticated:
+                        continue
+
+                # --------------------------------------
+                # Execute MCP Tool
+                # --------------------------------------
+
                 result = await session.call_tool(
                     name=tool_name,
                     arguments=arguments
@@ -321,12 +436,19 @@ Rules:
                     "result": tool_result
                 })
 
+            # ------------------------------------------
+            # Handle Empty Results
+            # ------------------------------------------
+
             if not tool_results:
 
                 print("\nNo valid MCP tool results received.")
                 return
 
-            # Deterministic response for leave balance
+            # ------------------------------------------
+            # Deterministic Leave Balance Response
+            # ------------------------------------------
+
             leave_result = next(
                 (
                     item["result"]
@@ -343,7 +465,10 @@ Rules:
 
                 return
 
-            # Deterministic responses for leave write operations
+            # ------------------------------------------
+            # Deterministic Leave Write Responses
+            # ------------------------------------------
+
             write_result = next(
                 (
                     item["result"]
@@ -363,7 +488,10 @@ Rules:
 
                 return
 
-            # LLM final response for other MCP tools
+            # ------------------------------------------
+            # LLM Final Response
+            # ------------------------------------------
+
             final_messages = [
                 {
                     "role": "system",
@@ -398,6 +526,10 @@ Rules:
                 )
             )
 
+
+# --------------------------------------------------
+# Application Entry Point
+# --------------------------------------------------
 
 if __name__ == "__main__":
 
