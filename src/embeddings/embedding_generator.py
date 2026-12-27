@@ -1,6 +1,8 @@
 
 import logging
+import os
 from functools import lru_cache
+from contextlib import redirect_stderr
 
 from sentence_transformers import SentenceTransformer
 
@@ -17,11 +19,17 @@ logger = logging.getLogger(__name__)
 def load_embedding_model():
     """
     Load the embedding model once and reuse it.
+
+    Suppress terminal progress output during initialization
+    because MCP stdio transport may not have a usable stderr.
     """
 
     logger.info("Loading embedding model: %s", MODEL_NAME)
 
-    model = SentenceTransformer(MODEL_NAME)
+    # Redirect progress output to the null device during loading.
+    with open(os.devnull, "w") as null_stream:
+        with redirect_stderr(null_stream):
+            model = SentenceTransformer(MODEL_NAME)
 
     if model.get_embedding_dimension() != EMBEDDING_DIMENSION:
         raise ValueError("Unexpected embedding dimension")
@@ -34,23 +42,25 @@ def load_embedding_model():
 def generate_embeddings(texts):
     """
     Generate normalized embeddings for a list of texts.
-
-    Returns:
-        List of numerical vectors.
     """
 
     if not texts:
         return []
 
-    if not all(isinstance(text, str) and text.strip() for text in texts):
-        raise ValueError("All input texts must be non-empty strings")
+    if not all(
+        isinstance(text, str) and text.strip()
+        for text in texts
+    ):
+        raise ValueError(
+            "All input texts must be non-empty strings"
+        )
 
     model = load_embedding_model()
 
     embeddings = model.encode(
         texts,
         batch_size=BATCH_SIZE,
-        show_progress_bar=True,
+        show_progress_bar=False,
         convert_to_numpy=True,
         normalize_embeddings=True
     )
@@ -61,8 +71,6 @@ def generate_embeddings(texts):
 def embed_chunks(chunks):
     """
     Generate embeddings for structured document chunks.
-
-    The returned embeddings maintain the same order as the input chunks.
     """
 
     if not chunks:
@@ -94,6 +102,8 @@ def embed_query(query):
     """
 
     if not isinstance(query, str) or not query.strip():
-        raise ValueError("Query must be a non-empty string")
+        raise ValueError(
+            "Query must be a non-empty string"
+        )
 
     return generate_embeddings([query])[0]

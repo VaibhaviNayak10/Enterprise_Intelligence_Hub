@@ -1,6 +1,8 @@
 
 import logging
+import os
 from functools import lru_cache
+from contextlib import redirect_stderr
 
 from sentence_transformers import CrossEncoder
 
@@ -11,9 +13,21 @@ MODEL_NAME = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
 @lru_cache(maxsize=1)
 def load_reranker():
+    """
+    Load and cache the Cross-Encoder model.
+
+    Redirect stderr during initialization to prevent
+    tqdm progress output from failing under MCP stdio.
+    """
+
     logger.info("Loading cross-encoder model: %s", MODEL_NAME)
-    model = CrossEncoder(MODEL_NAME)
+
+    with open(os.devnull, "w") as null_stream:
+        with redirect_stderr(null_stream):
+            model = CrossEncoder(MODEL_NAME)
+
     logger.info("Cross-encoder loaded successfully")
+
     return model
 
 
@@ -35,7 +49,11 @@ def rerank_documents(query, documents, top_k=5):
         for document in documents
     ]
 
-    scores = model.predict(pairs)
+    # Disable progress output during prediction.
+    scores = model.predict(
+        pairs,
+        show_progress_bar=False
+    )
 
     reranked_documents = []
 
@@ -65,7 +83,9 @@ def filter_relevant_documents(
     if min_score is None:
         return documents
 
-    if not isinstance(min_score, (int, float)):
+    if isinstance(min_score, bool) or not isinstance(
+        min_score, (int, float)
+    ):
         raise ValueError("min_score must be numeric or None")
 
     if not documents:
