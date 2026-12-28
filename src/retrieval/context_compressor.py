@@ -7,15 +7,41 @@ from src.retrieval.reranker import load_reranker
 def split_sentences(text):
     """
     Split document text into individual sentences.
+
+    Protect common abbreviations such as Rs. before splitting
+    to prevent monetary amounts from being separated.
     """
 
-    sentences = re.split(r"(?<=[.!?])\s+", text.strip())
+    if not isinstance(text, str) or not text.strip():
+        return []
 
-    return [
-        sentence.strip()
+    # Temporarily protect Rs. when followed by a monetary amount.
+    protected_text = re.sub(
+        r"\bRs\.(?=\s*\d)",
+        "Rs<PROTECTED_PERIOD>",
+        text.strip(),
+        flags=re.IGNORECASE
+    )
+
+    sentences = re.split(
+        r"(?<=[.!?])\s+",
+        protected_text
+    )
+
+    # Restore the original abbreviation.
+    sentences = [
+        sentence.replace(
+            "Rs<PROTECTED_PERIOD>",
+            "Rs."
+        ).replace(
+            "rs<PROTECTED_PERIOD>",
+            "rs."
+        ).strip()
         for sentence in sentences
         if sentence.strip()
     ]
+
+    return sentences
 
 
 def compress_documents(
@@ -27,6 +53,7 @@ def compress_documents(
     Extract the most relevant sentences from each document chunk.
 
     Original metadata and source information are preserved.
+    Monetary amounts using Rs. are protected during sentence splitting.
     """
 
     if not isinstance(query, str) or not query.strip():

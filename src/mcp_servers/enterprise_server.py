@@ -2,6 +2,8 @@
 import logging
 import math
 
+from pathlib import Path
+
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
@@ -11,6 +13,7 @@ from src.retrieval.keyword_search import BM25Retriever
 from src.retrieval.hybrid_search import hybrid_search
 
 from src.mcp_servers.employee_data import load_employee_data
+from src.mcp_servers.employee_auth import verify_employee_token
 from src.mcp_servers.reimbursement_data import load_reimbursement_data
 
 from src.mcp_servers.leave_request_manager import (
@@ -29,10 +32,8 @@ from src.mcp_servers.auth import (
 # Logging
 # --------------------------------------------------
 
-import logging
-from pathlib import Path
-
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
 LOG_DIR = PROJECT_ROOT / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -43,10 +44,7 @@ logging.basicConfig(
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
     handlers=[
         logging.StreamHandler(),
-        logging.FileHandler(
-            LOG_FILE,
-            encoding="utf-8"
-        )
+        logging.FileHandler(LOG_FILE, encoding="utf-8")
     ],
     force=True
 )
@@ -62,12 +60,69 @@ mcp = MCPServer(
     "Enterprise Intelligence Hub",
     instructions=(
         "You provide access to company knowledge through "
-        "enterprise document search and employee management tools."
+        "enterprise document search and employee management tools. "
+        "Employee operations require an authenticated employee session. "
+        "Administrator operations require separate administrator "
+        "authentication."
     )
 )
 
-employees = load_employee_data()
 reimbursement_data = load_reimbursement_data()
+
+
+# --------------------------------------------------
+# Employee Authorization Helpers
+# --------------------------------------------------
+
+def _require_employee(session_token: str):
+    """
+    Verify the employee session using the authentication module.
+
+    Never trust employee identity supplied by the LLM.
+    """
+
+    if not isinstance(session_token, str) or not session_token:
+        return None
+
+    valid, identity = verify_employee_token(session_token)
+
+    if not valid or not identity:
+        logger.warning("Rejected request with invalid employee session.")
+        return None
+
+    return identity
+
+
+def _resolve_employee_id(employee_id: str, identity: dict):
+    """
+    Resolve employee identity from the verified session.
+
+    A supplied employee ID must match the authenticated identity.
+    """
+
+    authenticated_id = identity["employee_id"]
+
+    if employee_id and not isinstance(employee_id, str):
+        return None
+
+    if employee_id:
+        requested_id = employee_id.strip().upper()
+
+        if requested_id != authenticated_id:
+            logger.warning(
+                "Employee attempted cross-account access: %s",
+                authenticated_id
+            )
+            return None
+
+    return authenticated_id
+
+
+def _unauthorized():
+    return (
+        "Unauthorized: A valid authenticated employee session "
+        "is required for this operation."
+    )
 
 
 # --------------------------------------------------
@@ -103,7 +158,7 @@ logger.info("RAG components initialized successfully.")
 
 
 # --------------------------------------------------
-# MCP Tool: Administrator Authentication
+# Administrator Authentication
 # --------------------------------------------------
 
 @mcp.tool()
@@ -136,7 +191,7 @@ def authenticate_admin_tool(
 
 
 # --------------------------------------------------
-# MCP Tool: Search Company Policies
+# Search Company Policies
 # --------------------------------------------------
 
 @mcp.tool(
@@ -145,14 +200,25 @@ def authenticate_admin_tool(
         open_world_hint=False
     )
 )
-def search_company_policy(query: str) -> str:
+def search_company_policy(
+    query: str,
+    session_token: str = ""
+) -> str:
     """Search company documents and HR policies."""
+
+    identity = _require_employee(session_token)
+
+    if not identity:
+        return _unauthorized()
 
     if not isinstance(query, str) or not query.strip():
         return "Error: Please provide a valid search query."
 
     try:
-        logger.info("MCP tool called: search_company_policy")
+        logger.info(
+            "Policy search requested by employee: %s",
+            identity["employee_id"]
+        )
 
         results = hybrid_search(
             query=query.strip(),
@@ -171,7 +237,6 @@ def search_company_policy(query: str) -> str:
         response_parts = []
 
         for index, result in enumerate(results, start=1):
-
             source = result.get("source", "Unknown source")
             metadata = result.get("metadata", {})
             page_number = metadata.get("page_number")
@@ -195,7 +260,7 @@ def search_company_policy(query: str) -> str:
 
 
 # --------------------------------------------------
-# MCP Tool: Check Leave Balance
+# Check Leave Balance
 # --------------------------------------------------
 
 @mcp.tool(
@@ -204,22 +269,31 @@ def search_company_policy(query: str) -> str:
         open_world_hint=False
     )
 )
-def check_leave_balance(employee_id: str) -> str:
-    """Check available annual and casual leave balance."""
+def check_leave_balance(
+    employee_id: str = "",
+    session_token: str = ""
+) -> str:
+    """Check the authenticated employee's leave balance."""
 
-    if not isinstance(employee_id, str) or not employee_id.strip():
-        return "Error: Employee ID cannot be empty."
+    identity = _require_employee(session_token)
 
-    employee_id = employee_id.strip().upper()
+    if not identity:
+        return _unauthorized()
+
+    resolved_id = _resolve_employee_id(employee_id, identity)
+
+    if not resolved_id:
+        return "Unauthorized: You cannot access another employee's balance."
 
     try:
-        employee = employees.get(employee_id)
+        employees = load_employee_data()
+        employee = employees.get(resolved_id)
 
         if employee is None:
-            return f"Error: Employee with ID {employee_id} was not found."
+            return "Error: Employee record was not found."
 
         return (
-            f"Leave Balance for {employee['name']} ({employee_id}):\n"
+            f"Leave Balance for {employee['name']} ({resolved_id}):\n"
             f"Department: {employee['department']}\n"
             f"Annual Leave Available: {employee['annual_leave']} days\n"
             f"Casual Leave Available: {employee['casual_leave']} days"
@@ -231,7 +305,7 @@ def check_leave_balance(employee_id: str) -> str:
 
 
 # --------------------------------------------------
-# MCP Tool: Employee Information
+# Employee Information
 # --------------------------------------------------
 
 @mcp.tool(
@@ -240,23 +314,32 @@ def check_leave_balance(employee_id: str) -> str:
         open_world_hint=False
     )
 )
-def get_employee_information(employee_id: str) -> str:
-    """Retrieve employee information using employee ID."""
+def get_employee_information(
+    employee_id: str = "",
+    session_token: str = ""
+) -> str:
+    """Retrieve information belonging to the authenticated employee."""
 
-    if not isinstance(employee_id, str) or not employee_id.strip():
-        return "Error: Employee ID cannot be empty."
+    identity = _require_employee(session_token)
 
-    employee_id = employee_id.strip().upper()
+    if not identity:
+        return _unauthorized()
+
+    resolved_id = _resolve_employee_id(employee_id, identity)
+
+    if not resolved_id:
+        return "Unauthorized: You cannot access another employee's information."
 
     try:
-        employee = employees.get(employee_id)
+        employees = load_employee_data()
+        employee = employees.get(resolved_id)
 
         if employee is None:
-            return f"Error: Employee with ID {employee_id} was not found."
+            return "Error: Employee record was not found."
 
         return (
             f"Employee Information:\n"
-            f"Employee ID: {employee_id}\n"
+            f"Employee ID: {resolved_id}\n"
             f"Name: {employee['name']}\n"
             f"Department: {employee['department']}\n"
             f"Annual Leave Balance: {employee['annual_leave']} days\n"
@@ -269,7 +352,7 @@ def get_employee_information(employee_id: str) -> str:
 
 
 # --------------------------------------------------
-# MCP Tool: Calculate Reimbursement
+# Calculate Reimbursement
 # --------------------------------------------------
 
 @mcp.tool(
@@ -282,9 +365,15 @@ def calculate_reimbursement(
     amount: float,
     category: str,
     receipt_provided: bool,
-    approved_business_travel: bool
+    approved_business_travel: bool,
+    session_token: str = ""
 ) -> str:
-    """Calculate eligible reimbursement based on company policy."""
+    """Calculate reimbursement eligibility using company policy."""
+
+    identity = _require_employee(session_token)
+
+    if not identity:
+        return _unauthorized()
 
     if (
         isinstance(amount, bool)
@@ -328,9 +417,13 @@ def calculate_reimbursement(
             )
 
         daily_limit = policy["daily_limit"]
-
         eligible_amount = min(amount, daily_limit)
         excess_amount = max(0, amount - daily_limit)
+
+        logger.info(
+            "Reimbursement calculation requested by employee: %s",
+            identity["employee_id"]
+        )
 
         return (
             f"Reimbursement Calculation:\n"
@@ -349,7 +442,7 @@ def calculate_reimbursement(
 
 
 # --------------------------------------------------
-# MCP Tool: Request Leave
+# Request Leave
 # --------------------------------------------------
 
 @mcp.tool(
@@ -359,21 +452,29 @@ def calculate_reimbursement(
     )
 )
 def request_leave(
-    employee_id: str,
-    leave_type: str,
-    days: int,
-    confirmed: bool
+    employee_id: str = "",
+    leave_type: str = "",
+    days: int = 0,
+    confirmed: bool = False,
+    session_token: str = ""
 ) -> str:
-    """Submit an employee leave request after confirmation."""
+    """Submit a leave request for the authenticated employee."""
+
+    identity = _require_employee(session_token)
+
+    if not identity:
+        return _unauthorized()
+
+    resolved_id = _resolve_employee_id(employee_id, identity)
+
+    if not resolved_id:
+        return "Unauthorized: You cannot submit a request for another employee."
 
     if not isinstance(confirmed, bool) or not confirmed:
         return (
             "Leave request was not submitted. "
             "Explicit employee confirmation is required."
         )
-
-    if not isinstance(employee_id, str) or not employee_id.strip():
-        return "Error: Employee ID cannot be empty."
 
     if not isinstance(leave_type, str) or not leave_type.strip():
         return "Error: Leave type cannot be empty."
@@ -386,8 +487,13 @@ def request_leave(
         return "Error: Leave days must be a positive integer."
 
     try:
+        logger.info(
+            "Leave submission requested by employee: %s",
+            resolved_id
+        )
+
         return submit_leave_request(
-            employee_id=employee_id.strip().upper(),
+            employee_id=resolved_id,
             leave_type=leave_type.strip().lower(),
             days=days
         )
@@ -398,7 +504,7 @@ def request_leave(
 
 
 # --------------------------------------------------
-# MCP Tool: Get Leave Requests
+# Get Leave Requests - Employee Only
 # --------------------------------------------------
 
 @mcp.tool(
@@ -409,20 +515,28 @@ def request_leave(
 )
 def get_leave_requests_tool(
     employee_id: str = "",
-    status: str = ""
+    status: str = "",
+    session_token: str = ""
 ) -> str:
-    """Retrieve leave requests with optional filters."""
+    """Retrieve leave requests belonging to the authenticated employee."""
 
-    if not isinstance(employee_id, str):
-        return "Error: Invalid employee ID."
+    identity = _require_employee(session_token)
+
+    if not identity:
+        return _unauthorized()
+
+    resolved_id = _resolve_employee_id(employee_id, identity)
+
+    if not resolved_id:
+        return "Unauthorized: You cannot access another employee's requests."
 
     if not isinstance(status, str):
         return "Error: Invalid request status."
 
     try:
         requests = get_leave_requests(
-            employee_id=employee_id or None,
-            status=status or None
+            employee_id=resolved_id,
+            status=status.strip() or None
         )
 
         if not requests:
@@ -449,7 +563,66 @@ def get_leave_requests_tool(
 
 
 # --------------------------------------------------
-# MCP Tool: Approve / Reject Leave Request
+# Get Pending Leave Requests - Administrator Only
+# --------------------------------------------------
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        read_only_hint=True,
+        open_world_hint=False
+    )
+)
+def get_pending_leave_requests_admin_tool() -> str:
+    """Retrieve all pending leave requests. Administrator authentication required."""
+
+    try:
+        if not is_admin_authenticated():
+            logger.warning(
+                "Unauthorized attempt to retrieve pending leave requests."
+            )
+
+            return (
+                "Unauthorized: Administrator authentication "
+                "is required for this operation."
+            )
+
+        logger.info("Administrator retrieving pending leave requests.")
+
+        # Empty employee_id means retrieve requests across all employees.
+        requests = get_leave_requests(
+            employee_id="",
+            status="pending"
+        )
+
+        if not requests:
+            return "There are currently no pending leave requests."
+
+        output = [
+            f"Total pending leave requests: {len(requests)}"
+        ]
+
+        for request in requests:
+            output.append(
+                f"Request ID: {request['request_id']}\n"
+                f"Employee: {request['employee_name']} "
+                f"({request['employee_id']})\n"
+                f"Leave Type: {request['leave_type']}\n"
+                f"Days: {request['days']}\n"
+                f"Submitted: {request['submitted_at']}\n"
+                f"Status: {request['status']}"
+            )
+
+        return "\n\n".join(output)
+
+    except Exception:
+        logger.exception(
+            "Administrator pending leave request retrieval failed."
+        )
+        return "Error: Unable to retrieve pending leave requests."
+
+
+# --------------------------------------------------
+# Process Leave Request - Administrator Only
 # --------------------------------------------------
 
 @mcp.tool(
@@ -466,11 +639,10 @@ def process_leave_request_tool(
     """
     Approve or reject a pending leave request.
 
-    Requires an authenticated administrator and
-    explicit confirmation.
+    Requires authenticated administrator authorization
+    and explicit confirmation.
     """
 
-    # Server-side authorization
     try:
         if not is_admin_authenticated():
             logger.warning(
@@ -521,7 +693,5 @@ def process_leave_request_tool(
 # --------------------------------------------------
 
 if __name__ == "__main__":
-
     logger.info("Starting Enterprise MCP Server...")
-
     mcp.run(transport="stdio")

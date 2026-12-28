@@ -1,56 +1,39 @@
 
-from src.ingestion.document_loader import load_documents
-from src.retrieval.keyword_search import BM25Retriever
-from src.retrieval.hybrid_search import hybrid_search
-from src.retrieval.context_compressor import compress_documents
+from src.retrieval.context_compressor import split_sentences
 
-chunks = load_documents()
-bm25_retriever = BM25Retriever(chunks)
 
-query = "What happens to unused annual leave?"
-
-print("\n========== RETRIEVAL ==========")
-
-results = hybrid_search(
-    query=query,
-    chunks=chunks,
-    bm25_retriever=bm25_retriever,
-    top_k=5,
-    candidate_k=20,
-    rerank=True,
-    rewrite=False
-)
-
-for rank, result in enumerate(results, start=1):
-
-    print(f"\nRank: {rank}")
-    print("Source:", result["source"])
-    print("Rerank score:", result["rerank_score"])
-    print("Original content:", result["text"])
-
-print("\n========== RELEVANCE FILTERING ==========")
-
-# Diagnostic only: inspect scores before choosing a threshold.
-for result in results:
-    print(
-        result["source"],
-        result["rerank_score"]
+def test_rs_abbreviation_does_not_split_sentence():
+    text = (
+        "Meal expenses during official business trips "
+        "are reimbursable up to Rs. 1000 per day."
     )
 
-print("\n========== CONTEXT COMPRESSION ==========")
+    sentences = split_sentences(text)
 
-compressed_results = compress_documents(
-    query=query,
-    documents=results,
-    max_sentences_per_chunk=3
-)
+    assert len(sentences) == 1
+    assert "Rs. 1000 per day" in sentences[0]
 
-for rank, result in enumerate(compressed_results, start=1):
 
-    print(f"\nRank: {rank}")
-    print("Source:", result["source"])
-    print("Compressed content:", result["text"])
-    print("Original length:", len(result["original_text"]))
-    print("Compressed length:", len(result["text"]))
+def test_multiple_sentences_are_split_correctly():
+    text = (
+        "Expenses are reimbursable up to Rs. 1000 per day. "
+        "All claims must include valid receipts."
+    )
 
-print("\nAll tests completed.")
+    sentences = split_sentences(text)
+
+    assert len(sentences) == 2
+    assert "Rs. 1000 per day" in sentences[0]
+    assert "valid receipts" in sentences[1]
+
+
+def test_empty_text_returns_empty_list():
+    assert split_sentences("") == []
+
+
+def test_normal_sentence_splitting():
+    text = "Employees can claim expenses. Receipts are mandatory."
+
+    sentences = split_sentences(text)
+
+    assert len(sentences) == 2
