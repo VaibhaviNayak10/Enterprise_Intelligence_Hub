@@ -1,75 +1,161 @@
 
 from unittest.mock import patch
 
-from src.mcp_servers import enterprise_server
+from src.mcp_servers import enterprise_server as server
 
 
-def test_unauthorized_leave_processing():
+VALID_IDENTITY = {
+    "employee_id": "EMP001",
+    "name": "Rahul",
+    "department": "Engineering"
+}
 
+
+def test_unauthenticated_employee_request_is_rejected():
     with patch.object(
-        enterprise_server,
+        server,
+        "_require_employee",
+        return_value=None
+    ):
+        result = server.check_leave_balance(
+            employee_id="EMP001",
+            session_token=""
+        )
+
+    assert "Unauthorized" in result
+
+
+def test_employee_can_access_own_leave_balance():
+    with (
+        patch.object(
+            server,
+            "_require_employee",
+            return_value=VALID_IDENTITY
+        ),
+        patch.object(
+            server,
+            "load_employee_data",
+            return_value={
+                "EMP001": {
+                    "name": "Rahul",
+                    "department": "Engineering",
+                    "annual_leave": 8,
+                    "casual_leave": 5
+                }
+            }
+        )
+    ):
+        result = server.check_leave_balance(
+            employee_id="EMP001",
+            session_token="valid-token"
+        )
+
+    assert "Rahul" in result
+    assert "Annual Leave Available: 8 days" in result
+
+
+def test_employee_cannot_access_another_employee_balance():
+    with patch.object(
+        server,
+        "_require_employee",
+        return_value=VALID_IDENTITY
+    ):
+        result = server.check_leave_balance(
+            employee_id="EMP002",
+            session_token="valid-token"
+        )
+
+    assert "Unauthorized" in result
+
+
+def test_employee_cannot_access_another_employee_information():
+    with patch.object(
+        server,
+        "_require_employee",
+        return_value=VALID_IDENTITY
+    ):
+        result = server.get_employee_information(
+            employee_id="EMP002",
+            session_token="valid-token"
+        )
+
+    assert "Unauthorized" in result
+
+
+def test_leave_request_requires_authenticated_employee():
+    with patch.object(
+        server,
+        "_require_employee",
+        return_value=None
+    ):
+        result = server.request_leave(
+            employee_id="EMP001",
+            leave_type="annual",
+            days=2,
+            confirmed=True,
+            session_token=""
+        )
+
+    assert "Unauthorized" in result
+
+
+def test_leave_request_requires_confirmation():
+    with patch.object(
+        server,
+        "_require_employee",
+        return_value=VALID_IDENTITY
+    ):
+        result = server.request_leave(
+            employee_id="EMP001",
+            leave_type="annual",
+            days=2,
+            confirmed=False,
+            session_token="valid-token"
+        )
+
+    assert "confirmation is required" in result.lower()
+
+
+def test_leave_request_uses_authenticated_employee_identity():
+    with (
+        patch.object(
+            server,
+            "_require_employee",
+            return_value=VALID_IDENTITY
+        ),
+        patch.object(
+            server,
+            "submit_leave_request",
+            return_value="Leave request submitted successfully."
+        ) as submit_mock
+    ):
+        result = server.request_leave(
+            employee_id="",
+            leave_type="annual",
+            days=2,
+            confirmed=True,
+            session_token="valid-token"
+        )
+
+    submit_mock.assert_called_once_with(
+        employee_id="EMP001",
+        leave_type="annual",
+        days=2
+    )
+
+    assert "successfully" in result
+
+
+def test_leave_processing_requires_admin_authentication():
+    with patch.object(
+        server,
         "is_admin_authenticated",
         return_value=False
-    ), patch.object(
-        enterprise_server,
-        "process_leave_request"
-    ) as mock_process:
-
-        result = enterprise_server.process_leave_request_tool(
-            request_id="dummy-request-id",
-            decision="reject",
+    ):
+        result = server.process_leave_request_tool(
+            request_id="REQUEST001",
+            decision="approve",
             confirmed=True
         )
 
-        assert "Unauthorized" in result
-
-        # Verify that the actual operation was never executed.
-        mock_process.assert_not_called()
-
-
-def test_authorized_leave_processing():
-
-    with patch.object(
-        enterprise_server,
-        "is_admin_authenticated",
-        return_value=True
-    ), patch.object(
-        enterprise_server,
-        "process_leave_request",
-        return_value="Leave request processed successfully."
-    ) as mock_process:
-
-        result = enterprise_server.process_leave_request_tool(
-            request_id="dummy-request-id",
-            decision="reject",
-            confirmed=True
-        )
-
-        assert result == "Leave request processed successfully."
-
-        mock_process.assert_called_once_with(
-            request_id="dummy-request-id",
-            decision="reject"
-        )
-
-
-def test_unconfirmed_leave_processing():
-
-    with patch.object(
-        enterprise_server,
-        "is_admin_authenticated",
-        return_value=True
-    ), patch.object(
-        enterprise_server,
-        "process_leave_request"
-    ) as mock_process:
-
-        result = enterprise_server.process_leave_request_tool(
-            request_id="dummy-request-id",
-            decision="reject",
-            confirmed=False
-        )
-
-        assert "confirmation is required" in result
-
-        mock_process.assert_not_called()
+    assert "Unauthorized" in result

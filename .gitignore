@@ -1,10 +1,28 @@
-# Python cache
-__pycache__/
-*.pyc
+# Environment and secrets
 .env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+
 # Virtual environments
 venv/
 .venv/
 env/
 
+# Employee credentials
+data/employee_credentials.json
+data/employee_credentials.tmp
+
+# ChromaDB
 data/chroma_db/
+
+# LangGraph checkpoints
+data/agent_checkpoints.sqlite
+data/agent_checkpoints.sqlite-shm
+data/agent_checkpoints.sqlite-wal
+
+# Logs
+logs/
