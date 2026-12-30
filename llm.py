@@ -1,9 +1,22 @@
 
+import os
 import requests
 
+from dotenv import load_dotenv
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_CHAT_URL = "http://localhost:11434/api/chat"
+
+load_dotenv()
+
+
+OLLAMA_URL = os.getenv(
+    "OLLAMA_URL",
+    "http://localhost:11434/api/generate"
+).strip()
+
+OLLAMA_CHAT_URL = os.getenv(
+    "OLLAMA_CHAT_URL",
+    "http://localhost:11434/api/chat"
+).strip()
 
 MODEL_NAME = "llama3.2:3b"
 
@@ -43,7 +56,7 @@ def generate_response(prompt):
 
 
 # --------------------------------------------------
-# New chat generation with tool support
+# Chat generation with tool support
 # --------------------------------------------------
 
 def generate_chat_response(messages, tools=None):
