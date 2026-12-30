@@ -24,7 +24,8 @@ from src.mcp_servers.leave_request_manager import (
 
 from src.mcp_servers.auth import (
     authenticate_admin,
-    is_admin_authenticated
+    is_admin_authenticated,
+    verify_admin_session_token
 )
 
 
@@ -123,6 +124,38 @@ def _unauthorized():
         "Unauthorized: A valid authenticated employee session "
         "is required for this operation."
     )
+
+
+# --------------------------------------------------
+# Administrator Authorization Helpers
+# --------------------------------------------------
+
+def _require_admin(admin_session_token: str = "") -> bool:
+    """
+    Verify administrator authorization.
+
+    FastAPI requests use signed administrator session tokens.
+
+    Existing CLI operations retain process-local authentication.
+
+    An invalid supplied token never falls back to CLI authentication.
+    """
+
+    if admin_session_token:
+        valid, username = verify_admin_session_token(
+            admin_session_token
+        )
+
+        if not valid or not username:
+            logger.warning(
+                "Rejected request with invalid administrator session."
+            )
+            return False
+
+        return True
+
+    # Preserve existing CLI authentication.
+    return is_admin_authenticated()
 
 
 # --------------------------------------------------
@@ -256,7 +289,10 @@ def search_company_policy(
 
     except Exception:
         logger.exception("MCP document search failed.")
-        return "Error: An unexpected error occurred while searching documents."
+        return (
+            "Error: An unexpected error occurred "
+            "while searching documents."
+        )
 
 
 # --------------------------------------------------
@@ -283,7 +319,10 @@ def check_leave_balance(
     resolved_id = _resolve_employee_id(employee_id, identity)
 
     if not resolved_id:
-        return "Unauthorized: You cannot access another employee's balance."
+        return (
+            "Unauthorized: You cannot access another "
+            "employee's balance."
+        )
 
     try:
         employees = load_employee_data()
@@ -328,7 +367,10 @@ def get_employee_information(
     resolved_id = _resolve_employee_id(employee_id, identity)
 
     if not resolved_id:
-        return "Unauthorized: You cannot access another employee's information."
+        return (
+            "Unauthorized: You cannot access another "
+            "employee's information."
+        )
 
     try:
         employees = load_employee_data()
@@ -468,7 +510,10 @@ def request_leave(
     resolved_id = _resolve_employee_id(employee_id, identity)
 
     if not resolved_id:
-        return "Unauthorized: You cannot submit a request for another employee."
+        return (
+            "Unauthorized: You cannot submit a request "
+            "for another employee."
+        )
 
     if not isinstance(confirmed, bool) or not confirmed:
         return (
@@ -528,7 +573,10 @@ def get_leave_requests_tool(
     resolved_id = _resolve_employee_id(employee_id, identity)
 
     if not resolved_id:
-        return "Unauthorized: You cannot access another employee's requests."
+        return (
+            "Unauthorized: You cannot access another "
+            "employee's requests."
+        )
 
     if not isinstance(status, str):
         return "Error: Invalid request status."
@@ -572,11 +620,17 @@ def get_leave_requests_tool(
         open_world_hint=False
     )
 )
-def get_pending_leave_requests_admin_tool() -> str:
-    """Retrieve all pending leave requests. Administrator authentication required."""
+def get_pending_leave_requests_admin_tool(
+    admin_session_token: str = ""
+) -> str:
+    """
+    Retrieve all pending leave requests.
+
+    Requires administrator authentication.
+    """
 
     try:
-        if not is_admin_authenticated():
+        if not _require_admin(admin_session_token):
             logger.warning(
                 "Unauthorized attempt to retrieve pending leave requests."
             )
@@ -588,7 +642,6 @@ def get_pending_leave_requests_admin_tool() -> str:
 
         logger.info("Administrator retrieving pending leave requests.")
 
-        # Empty employee_id means retrieve requests across all employees.
         requests = get_leave_requests(
             employee_id="",
             status="pending"
@@ -634,7 +687,8 @@ def get_pending_leave_requests_admin_tool() -> str:
 def process_leave_request_tool(
     request_id: str,
     decision: str,
-    confirmed: bool
+    confirmed: bool,
+    admin_session_token: str = ""
 ) -> str:
     """
     Approve or reject a pending leave request.
@@ -644,7 +698,7 @@ def process_leave_request_tool(
     """
 
     try:
-        if not is_admin_authenticated():
+        if not _require_admin(admin_session_token):
             logger.warning(
                 "Unauthorized leave processing attempt."
             )

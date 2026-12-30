@@ -64,12 +64,6 @@ def normalize_question(question: str) -> str:
 def is_leave_operation(question: str) -> bool:
     """
     Identify requests to perform leave operations.
-
-    Examples:
-    - I want to request 2 days of annual leave.
-    - Apply for 3 days of casual leave.
-    - Submit a leave request.
-    - Cancel my leave request.
     """
 
     leave_action_patterns = [
@@ -77,13 +71,16 @@ def is_leave_operation(question: str) -> bool:
         r"\bleave\b.*\b(request|apply|submit|book)\b",
         r"\b(cancel|withdraw)\b.*\bleave request\b",
         r"\b(approve|reject|process)\b.*\bleave\b",
+
+        # Expressions indicating an intention to take leave.
+        r"\b(i want|i need|i would like|i wish)\b.*\bleave\b",
+        r"\b(i am planning|i plan)\b.*\bleave\b",
     ]
 
     return any(
         re.search(pattern, question)
         for pattern in leave_action_patterns
     )
-
 
 def classification_node(state: AgentState) -> dict:
     question = normalize_question(state["question"])

@@ -11,13 +11,17 @@ SKILLS_DIR = PROJECT_ROOT / "skills"
 def read_skill_metadata(skill_file):
     """
     Read the name and description from a SKILL.md file.
+    Supports UTF-8 BOM and Windows/Unix line endings.
     """
 
     content = skill_file.read_text(encoding="utf-8")
 
-    # Extract YAML frontmatter
+    # Remove UTF-8 BOM and leading whitespace.
+    content = content.lstrip("\ufeff").lstrip()
+
+    # Extract YAML frontmatter.
     match = re.match(
-        r"^---\s*\n(.*?)\n---",
+        r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)",
         content,
         re.DOTALL
     )
@@ -53,8 +57,7 @@ def read_skill_metadata(skill_file):
         "description": description,
         "path": str(skill_file)
     }
-
-
+    
 def discover_skills():
     """
     Discover all available skills inside the skills directory.
