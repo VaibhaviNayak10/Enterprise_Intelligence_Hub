@@ -1,11 +1,20 @@
 
+import pytest
+
+from langgraph.checkpoint.memory import MemorySaver
+
 from src.agents.graph import build_graph
 
 
 def test_graph_compilation():
-    graph = build_graph()
+
+    checkpointer = MemorySaver()
+
+    graph = build_graph(checkpointer)
 
     assert graph is not None
+
+    assert graph.get_graph() is not None
 
     print("Graph compiled successfully.")
 
@@ -14,4 +23,4 @@ def test_graph_compilation():
 
 
 if __name__ == "__main__":
-    test_graph_compilation()
+    pytest.main([__file__, "-v"])

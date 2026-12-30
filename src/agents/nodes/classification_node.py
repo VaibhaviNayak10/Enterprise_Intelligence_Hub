@@ -7,7 +7,6 @@ from src.agents.state import AgentState
 logger = logging.getLogger(__name__)
 
 
-# Requests requiring live employee data or enterprise operations.
 ENTERPRISE_OPERATION_KEYWORDS = [
     "leave balance",
     "leave balances",
@@ -32,7 +31,7 @@ ENTERPRISE_OPERATION_KEYWORDS = [
     "reimbursement request",
 ]
 
-# Knowledge requests requiring company documents.
+
 KNOWLEDGE_KEYWORDS = [
     "policy",
     "policies",
@@ -54,25 +53,17 @@ KNOWLEDGE_KEYWORDS = [
 def normalize_question(question: str) -> str:
     """Normalize user input for consistent classification."""
 
-    return re.sub(
-        r"\s+",
-        " ",
-        question.lower().strip()
-    )
+    return re.sub(r"\s+", " ", question.lower().strip())
 
 
 def is_leave_operation(question: str) -> bool:
-    """
-    Identify requests to perform leave operations.
-    """
+    """Identify requests to perform leave operations."""
 
     leave_action_patterns = [
         r"\b(request|apply|submit|book|take)\b.*\bleave\b",
         r"\bleave\b.*\b(request|apply|submit|book)\b",
         r"\b(cancel|withdraw)\b.*\bleave request\b",
         r"\b(approve|reject|process)\b.*\bleave\b",
-
-        # Expressions indicating an intention to take leave.
         r"\b(i want|i need|i would like|i wish)\b.*\bleave\b",
         r"\b(i am planning|i plan)\b.*\bleave\b",
     ]
@@ -82,8 +73,21 @@ def is_leave_operation(question: str) -> bool:
         for pattern in leave_action_patterns
     )
 
+
 def classification_node(state: AgentState) -> dict:
     question = normalize_question(state["question"])
+
+    # Continue an existing incomplete leave request.
+    if state.get("leave_collection_active", False):
+
+        logger.info(
+            "Continuing an existing multi-turn leave request."
+        )
+
+        return {
+            "query_type": "enterprise",
+            "execution_status": "query_classified",
+        }
 
     if (
         is_leave_operation(question)

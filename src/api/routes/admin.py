@@ -61,10 +61,19 @@ async def admin_login(
     credentials: AdminLoginRequest,
     response: Response
 ):
-    success, message = authenticate_admin(
-        credentials.username,
-        credentials.password
-    )
+    try:
+        success, message = authenticate_admin(
+            credentials.username,
+            credentials.password
+        )
+
+    except Exception:
+        logger.exception("Administrator authentication failed internally.")
+
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to authenticate administrator."
+        )
 
     if not success:
         raise HTTPException(
@@ -150,11 +159,7 @@ async def admin_logout(response: Response):
 async def get_admin_pending_leave_requests(
     admin_session: dict = Depends(get_current_admin_session)
 ):
-    """
-    Retrieve pending leave requests across all employees.
-
-    Requires a valid administrator session.
-    """
+    """Retrieve pending leave requests across all employees."""
 
     try:
         result = await get_pending_leave_requests(
@@ -186,9 +191,7 @@ async def _process_leave_decision(
     decision: str,
     admin_session: dict
 ):
-    """
-    Execute an administrator's explicit leave decision.
-    """
+    """Execute an administrator's explicit leave decision."""
 
     if not request_id or not request_id.strip():
         raise HTTPException(
@@ -235,12 +238,6 @@ async def approve_leave_request(
     request_id: str,
     admin_session: dict = Depends(get_current_admin_session)
 ):
-    """
-    Approve a pending employee leave request.
-
-    Calling this endpoint is the administrator's explicit confirmation.
-    """
-
     return await _process_leave_decision(
         request_id=request_id,
         decision="approve",
@@ -260,12 +257,6 @@ async def reject_leave_request(
     request_id: str,
     admin_session: dict = Depends(get_current_admin_session)
 ):
-    """
-    Reject a pending employee leave request.
-
-    Calling this endpoint is the administrator's explicit confirmation.
-    """
-
     return await _process_leave_decision(
         request_id=request_id,
         decision="reject",

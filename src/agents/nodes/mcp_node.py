@@ -33,13 +33,11 @@ EXCLUDED_TOOLS = {
     "get_pending_leave_requests_admin_tool"
 }
 
-
 INJECTED_ARGUMENTS = {
     "employee_id",
     "session_token",
     "confirmed"
 }
-
 
 REQUEST_LEAVE_ARGUMENTS = {
     "leave_type",
@@ -63,10 +61,7 @@ def get_tool_schema(tool):
 
 
 def sanitize_tool_schema(tool):
-    """
-    Remove trusted execution arguments from the
-    LLM-visible schema.
-    """
+    """Remove trusted execution arguments from the LLM-visible schema."""
 
     schema = dict(get_tool_schema(tool))
     properties = dict(schema.get("properties", {}))
@@ -82,8 +77,6 @@ def sanitize_tool_schema(tool):
 
     schema["properties"] = properties
     schema["required"] = required
-
-    # Prevent additional unsupported fields.
     schema["additionalProperties"] = False
 
     return {
@@ -97,147 +90,199 @@ def sanitize_tool_schema(tool):
 
 
 # --------------------------------------------------
-# Leave Request Grounding Validation
+# Leave Detail Extraction
 # --------------------------------------------------
 
-def validate_leave_details_from_question(
-    question: str,
-    arguments: dict
-):
-    """
-    Ensure leave type and number of days are supported
-    by the employee's original message.
+NUMBER_WORDS = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10
+}
 
-    Prevents the LLM from inventing leave details.
-    """
 
-    question_lower = question.lower()
+def extract_leave_type(question):
+    """Extract an explicitly mentioned leave type."""
 
-    # --------------------------------------------------
-    # Detect Explicit Leave Type
-    # --------------------------------------------------
+    question = question.lower()
 
-    mentioned_leave_type = None
+    annual_match = re.search(r"\bannual\b", question)
+    casual_match = re.search(r"\bcasual\b", question)
 
-    if re.search(r"\bannual\b", question_lower):
-        mentioned_leave_type = "annual"
+    if annual_match and casual_match:
+        return None
 
-    elif re.search(r"\bcasual\b", question_lower):
-        mentioned_leave_type = "casual"
+    if annual_match:
+        return "annual"
 
-    # --------------------------------------------------
-    # Detect Explicit Number of Days
-    # --------------------------------------------------
+    if casual_match:
+        return "casual"
 
-    number_words = {
-        "one": 1,
-        "two": 2,
-        "three": 3,
-        "four": 4,
-        "five": 5,
-        "six": 6,
-        "seven": 7,
-        "eight": 8,
-        "nine": 9,
-        "ten": 10
-    }
+    return None
 
-    day_match = re.search(
+
+def extract_leave_days(question):
+    """Extract an explicitly mentioned number of leave days."""
+
+    question = question.lower()
+
+    pattern = (
         r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
-        r"\s*days?\b",
-        question_lower
+        r"\s*days?\b"
     )
 
-    mentioned_days = None
+    match = re.search(pattern, question)
 
-    if day_match:
-        raw_days = day_match.group(1)
+    if not match:
+        return None
 
-        mentioned_days = (
-            int(raw_days)
-            if raw_days.isdigit()
-            else number_words[raw_days]
-        )
+    raw_value = match.group(1)
 
-    # --------------------------------------------------
-    # Identify Missing Details
-    # --------------------------------------------------
+    if raw_value.isdigit():
+        return int(raw_value)
 
-    missing_details = []
+    return NUMBER_WORDS[raw_value]
 
-    if mentioned_leave_type is None:
-        missing_details.append(
-            "leave type (annual or casual)"
-        )
 
-    if mentioned_days is None:
-        missing_details.append(
-            "number of leave days"
-        )
+def is_leave_submission_intent(question):
+    """Identify an intention to submit a leave request."""
 
-    if missing_details:
+    patterns = [
+        r"\b(request|apply|submit|book|take)\b.*\bleave\b",
+        r"\bleave\b.*\b(request|apply|submit|book)\b",
+        r"\b(i want|i need|i would like|i wish)\b.*\bleave\b",
+        r"\b(i am planning|i plan)\b.*\bleave\b"
+    ]
 
-        return (
-            False,
-            "Before submitting your leave request, please specify "
-            + " and ".join(missing_details)
-            + "."
-        )
+    return any(
+        re.search(pattern, question.lower())
+        for pattern in patterns
+    )
 
-    # --------------------------------------------------
-    # Verify Model Arguments Against Original Message
-    # --------------------------------------------------
 
-    supplied_leave_type = arguments.get("leave_type")
-    supplied_days = arguments.get("days")
+# --------------------------------------------------
+# Leave Collection
+# --------------------------------------------------
 
+def collect_leave_details(state):
+    """
+    Combine leave information from the current message
+    with details retained from previous messages.
+    """
+
+    question = state.get("question", "")
+
+    previous_type = state.get("pending_leave_type")
+    previous_days = state.get("pending_leave_days")
+
+    current_type = extract_leave_type(question)
+    current_days = extract_leave_days(question)
+
+    # Reject contradictory leave types.
     if (
-        not isinstance(supplied_leave_type, str)
-        or supplied_leave_type.strip().lower()
-        != mentioned_leave_type
+        previous_type
+        and current_type
+        and previous_type != current_type
     ):
+        return {
+            "response": (
+                f"You previously requested {previous_type} leave, "
+                f"but now mentioned {current_type} leave. "
+                "Please confirm which leave type you want."
+            ),
+            "leave_collection_active": True,
+            "execution_status": "leave_details_required"
+        }
 
-        return (
-            False,
-            "I couldn't reliably identify your requested leave type. "
-            "Please confirm whether you want annual or casual leave."
-        )
+    leave_type = current_type or previous_type
+    days = current_days if current_days is not None else previous_days
 
-    if (
-        isinstance(supplied_days, bool)
-        or not isinstance(supplied_days, int)
-        or supplied_days != mentioned_days
+    # Validate duration.
+    if days is not None and (
+        isinstance(days, bool)
+        or not isinstance(days, int)
+        or days <= 0
     ):
+        return {
+            "response": "Please provide a valid positive number of leave days.",
+            "leave_collection_active": True,
+            "pending_leave_type": leave_type,
+            "pending_leave_days": None,
+            "execution_status": "leave_details_required"
+        }
 
-        return (
-            False,
-            "I couldn't reliably identify the number of leave days. "
-            "Please specify the exact number of days."
-        )
+    # Ask only for missing details.
+    missing = []
 
-    return True, None
+    if not leave_type:
+        missing.append("leave type (annual or casual)")
+
+    if days is None:
+        missing.append("number of leave days")
+
+    if missing:
+
+        if len(missing) == 2:
+            response = (
+                "Before submitting your leave request, please specify "
+                "the leave type (annual or casual) and number of leave days."
+            )
+
+        elif not leave_type:
+            response = (
+                "Would you like annual leave or casual leave?"
+            )
+
+        else:
+            response = (
+                f"How many days of {leave_type} leave would you like?"
+            )
+
+        return {
+            "response": response,
+            "pending_leave_type": leave_type,
+            "pending_leave_days": days,
+            "leave_collection_active": True,
+            "execution_status": "leave_details_required"
+        }
+
+    # Both details are available.
+    arguments = {
+        "leave_type": leave_type,
+        "days": days
+    }
+
+    logger.info(
+        "Leave details collected: %s",
+        arguments
+    )
+
+    return {
+        "pending_leave_type": leave_type,
+        "pending_leave_days": days,
+        "pending_tool_name": "request_leave",
+        "pending_tool_arguments": arguments,
+        "requires_approval": True,
+        "leave_collection_active": False,
+        "execution_status": "mcp_tool_selected"
+    }
 
 
 # --------------------------------------------------
 # MCP Argument Validation
 # --------------------------------------------------
 
-def validate_tool_arguments(
-    tool_name,
-    arguments,
-    schema
-):
-    """
-    Validate model-generated arguments against
-    the actual MCP tool schema.
-    """
+def validate_tool_arguments(tool_name, arguments, schema):
+    """Validate model-generated arguments against the actual MCP schema."""
 
     if not isinstance(arguments, dict):
-
-        return (
-            False,
-            "Invalid MCP tool arguments."
-        )
+        return False, "Invalid MCP tool arguments."
 
     properties = schema.get("properties", {})
     allowed_arguments = set(properties.keys())
@@ -245,56 +290,32 @@ def validate_tool_arguments(
     unexpected = set(arguments.keys()) - allowed_arguments
 
     if unexpected:
-
         return (
             False,
-            f"Unsupported arguments for {tool_name}: "
-            f"{sorted(unexpected)}"
+            f"Unsupported arguments for {tool_name}: {sorted(unexpected)}"
         )
 
     required = set(schema.get("required", []))
-
     missing = required - set(arguments.keys())
 
     if missing:
-
         return (
             False,
-            f"Missing required arguments for {tool_name}: "
-            f"{sorted(missing)}"
+            f"Missing required arguments for {tool_name}: {sorted(missing)}"
         )
-
-    # --------------------------------------------------
-    # Leave-Specific Validation
-    # --------------------------------------------------
 
     if tool_name == "request_leave":
 
         if set(arguments.keys()) - REQUEST_LEAVE_ARGUMENTS:
-
-            return (
-                False,
-                "Leave submission accepts only leave_type and days."
-            )
+            return False, "Leave submission accepts only leave_type and days."
 
         leave_type = arguments.get("leave_type")
 
         if not isinstance(leave_type, str):
+            return False, "Leave type must be a string."
 
-            return (
-                False,
-                "Leave type must be a string."
-            )
-
-        if leave_type.strip().lower() not in (
-            "annual",
-            "casual"
-        ):
-
-            return (
-                False,
-                "Leave type must be annual or casual."
-            )
+        if leave_type.strip().lower() not in ("annual", "casual"):
+            return False, "Leave type must be annual or casual."
 
         days = arguments.get("days")
 
@@ -303,11 +324,7 @@ def validate_tool_arguments(
             or not isinstance(days, int)
             or days <= 0
         ):
-
-            return (
-                False,
-                "Leave days must be a positive integer."
-            )
+            return False, "Leave days must be a positive integer."
 
     return True, None
 
@@ -317,9 +334,21 @@ def validate_tool_arguments(
 # --------------------------------------------------
 
 async def mcp_node(state: AgentState) -> dict:
-    """Select an MCP tool without executing it."""
+    """Select an MCP tool and collect missing leave details."""
 
     question = state["question"]
+
+    # --------------------------------------------------
+    # Continue Existing Leave Collection
+    # --------------------------------------------------
+
+    if state.get("leave_collection_active", False):
+
+        logger.info(
+            "Continuing existing leave detail collection."
+        )
+
+        return collect_leave_details(state)
 
     try:
 
@@ -331,10 +360,6 @@ async def mcp_node(state: AgentState) -> dict:
 
                 response = await session.list_tools()
 
-                # --------------------------------------------------
-                # Filter Available Tools
-                # --------------------------------------------------
-
                 available_tools = [
                     tool
                     for tool in response.tools
@@ -342,8 +367,7 @@ async def mcp_node(state: AgentState) -> dict:
                 ]
 
                 allowed_names = {
-                    tool.name
-                    for tool in available_tools
+                    tool.name for tool in available_tools
                 }
 
                 tool_schemas = {
@@ -358,15 +382,8 @@ async def mcp_node(state: AgentState) -> dict:
 
                 logger.info(
                     "Tools supplied to Ollama: %s",
-                    json.dumps(
-                        ollama_tools,
-                        indent=2
-                    )
+                    json.dumps(ollama_tools, indent=2)
                 )
-
-                # --------------------------------------------------
-                # System Instructions
-                # --------------------------------------------------
 
                 system_prompt = (
                     "You are an enterprise MCP tool-selection agent.\n\n"
@@ -389,15 +406,12 @@ async def mcp_node(state: AgentState) -> dict:
                     "- leave_type: annual or casual\n"
                     "- days: positive integer\n\n"
 
-                    "Do not provide start_date, end_date, reason, "
-                    "employee_id, session_token or confirmed.\n\n"
+                    "Never invent missing leave details.\n"
+                    "If the user has not provided the required details, "
+                    "select request_leave only when appropriate. "
+                    "The application will collect missing information.\n\n"
 
-                    "If the employee has not specified the leave type "
-                    "or number of days, ask for the missing information "
-                    "instead of inventing values.\n\n"
-
-                    "Do not assume employee confirmation. The application "
-                    "handles explicit confirmation separately.\n\n"
+                    "Do not assume employee confirmation.\n\n"
 
                     "ADMINISTRATOR OPERATIONS:\n"
                     "Never select administrator approval, rejection "
@@ -418,10 +432,6 @@ async def mcp_node(state: AgentState) -> dict:
                     }
                 ]
 
-                # --------------------------------------------------
-                # Ollama Tool Selection
-                # --------------------------------------------------
-
                 result = generate_chat_response(
                     messages,
                     tools=ollama_tools
@@ -429,74 +439,39 @@ async def mcp_node(state: AgentState) -> dict:
 
                 logger.info(
                     "Ollama MCP response: %s",
-                    json.dumps(
-                        result,
-                        indent=2
-                    )
+                    json.dumps(result, indent=2)
                 )
 
-                message = result
-
-                tool_calls = message.get(
-                    "tool_calls",
-                    []
-                )
-
-                # --------------------------------------------------
-                # No Tool Selected
-                # --------------------------------------------------
+                tool_calls = result.get("tool_calls", [])
 
                 if not tool_calls:
 
-                    logger.info(
-                        "Ollama did not select an MCP tool."
-                    )
-
                     return {
-                        "response": message.get(
+                        "response": result.get(
                             "content",
                             "No suitable enterprise operation was selected."
                         ),
                         "execution_status": "mcp_no_tool_selected"
                     }
 
-                # --------------------------------------------------
-                # Enforce Single Tool Execution
-                # --------------------------------------------------
-
                 if len(tool_calls) != 1:
 
                     return {
-                        "error": (
-                            "Multiple MCP tool calls are not supported."
-                        ),
+                        "error": "Multiple MCP tool calls are not supported.",
                         "execution_status": "failed"
                     }
 
-                function = tool_calls[0].get(
-                    "function",
-                    {}
-                )
+                function = tool_calls[0].get("function", {})
 
                 tool_name = function.get("name")
                 arguments = function.get("arguments", {})
 
-                # --------------------------------------------------
-                # Verify Selected Tool
-                # --------------------------------------------------
-
                 if tool_name not in allowed_names:
 
                     return {
-                        "error": (
-                            "The selected MCP tool is not permitted."
-                        ),
+                        "error": "The selected MCP tool is not permitted.",
                         "execution_status": "failed"
                     }
-
-                # --------------------------------------------------
-                # Parse Arguments
-                # --------------------------------------------------
 
                 if isinstance(arguments, str):
                     arguments = json.loads(arguments)
@@ -508,10 +483,6 @@ async def mcp_node(state: AgentState) -> dict:
                         "execution_status": "failed"
                     }
 
-                # --------------------------------------------------
-                # Reject Protected Arguments
-                # --------------------------------------------------
-
                 if INJECTED_ARGUMENTS.intersection(arguments):
 
                     logger.warning(
@@ -519,39 +490,22 @@ async def mcp_node(state: AgentState) -> dict:
                     )
 
                     return {
-                        "error": (
-                            "The model supplied protected arguments."
-                        ),
+                        "error": "The model supplied protected arguments.",
                         "execution_status": "failed"
                     }
 
                 # --------------------------------------------------
-                # Validate Leave Details Against User Message
+                # Leave-Specific Multi-Turn Collection
                 # --------------------------------------------------
 
                 if tool_name == "request_leave":
 
-                    details_valid, details_message = (
-                        validate_leave_details_from_question(
-                            question=question,
-                            arguments=arguments
-                        )
-                    )
-
-                    if not details_valid:
-
-                        logger.info(
-                            "Leave request requires clarification: %s",
-                            details_message
-                        )
-
-                        return {
-                            "response": details_message,
-                            "execution_status": "mcp_no_tool_selected"
-                        }
+                    # Use explicit user-provided information.
+                    # Do not trust model-generated leave defaults.
+                    return collect_leave_details(state)
 
                 # --------------------------------------------------
-                # Validate Against Actual MCP Schema
+                # Validate Other MCP Tools
                 # --------------------------------------------------
 
                 valid, validation_error = validate_tool_arguments(
@@ -582,22 +536,16 @@ async def mcp_node(state: AgentState) -> dict:
                     arguments
                 )
 
-                # --------------------------------------------------
-                # Return Tool Selection
-                # --------------------------------------------------
-
                 return {
                     "pending_tool_name": tool_name,
                     "pending_tool_arguments": arguments,
-                    "requires_approval": tool_name == "request_leave",
+                    "requires_approval": False,
                     "execution_status": "mcp_tool_selected"
                 }
 
     except Exception as error:
 
-        logger.exception(
-            "MCP tool selection failed."
-        )
+        logger.exception("MCP tool selection failed.")
 
         return {
             "error": f"MCP tool selection failed: {error}",

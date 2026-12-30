@@ -1,3 +1,4 @@
+
 from datetime import datetime
 from typing import Literal
 
@@ -45,4 +46,20 @@ class ConversationResponse(BaseModel):
 
 class ConversationListResponse(BaseModel):
     conversations: list[ConversationResponse]
+    total: int
+
+
+# --------------------------------------------------
+# Conversation History
+# --------------------------------------------------
+
+class ConversationHistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+    timestamp: datetime | None = None
+
+
+class ConversationHistoryResponse(BaseModel):
+    conversation_id: str
+    messages: list[ConversationHistoryMessage]
     total: int

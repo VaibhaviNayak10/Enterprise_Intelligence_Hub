@@ -45,7 +45,31 @@ def get_result_content(result):
         item.text
         for item in content
         if hasattr(item, "text")
+    ).strip()
+
+
+def is_mcp_error_response(result_text):
+    """
+    Detect textual errors returned by MCP tools.
+
+    Some MCP tools return error messages as ordinary text
+    instead of setting the MCP isError flag.
+    """
+
+    if not result_text:
+        return False
+
+    error_prefixes = (
+        "error:",
+        "unauthorized:",
+        "authentication failed:",
+        "permission denied:",
+        "access denied:",
     )
+
+    normalized = result_text.strip().lower()
+
+    return normalized.startswith(error_prefixes)
 
 
 async def call_admin_mcp_tool(
@@ -93,7 +117,6 @@ async def call_admin_mcp_tool(
                 properties = schema.get("properties", {})
                 allowed_arguments = set(properties.keys())
 
-                # The MCP tool must explicitly support admin token auth.
                 if "admin_session_token" not in allowed_arguments:
                     raise AdminMCPError(
                         "Administrator token authentication is not "
@@ -109,7 +132,6 @@ async def call_admin_mcp_tool(
 
                 execution_arguments = dict(arguments)
 
-                # Inject trusted administrator authentication.
                 execution_arguments["admin_session_token"] = (
                     admin_session_token
                 )
@@ -124,20 +146,26 @@ async def call_admin_mcp_tool(
                     arguments=execution_arguments
                 )
 
+                result_text = get_result_content(result)
+
                 if get_result_is_error(result):
                     raise AdminMCPError(
-                        get_result_content(result)
+                        result_text
                         or "Administrator MCP tool execution failed."
                     )
 
-                result_text = get_result_content(result)
+                if is_mcp_error_response(result_text):
+                    raise AdminMCPError(result_text)
 
                 logger.info(
                     "Administrator MCP tool completed: %s",
                     tool_name
                 )
 
-                return result_text or "MCP tool completed without a text result."
+                return (
+                    result_text
+                    or "MCP tool completed without a text result."
+                )
 
     except AdminMCPError:
         raise
