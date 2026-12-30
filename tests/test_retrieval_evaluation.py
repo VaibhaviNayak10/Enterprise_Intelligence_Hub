@@ -3,8 +3,7 @@ from src.ingestion.document_loader import load_documents
 from src.retrieval.keyword_search import BM25Retriever
 from src.retrieval.semantic_search import search_documents
 from src.retrieval.hybrid_search import hybrid_search
-
-from src.evaluation.test_queries import EVALUATION_DATASET
+from tests.evaluation.test_queries import EVALUATION_DATASET
 from src.evaluation.evaluation_metrics import evaluate_retrieval
 
 
